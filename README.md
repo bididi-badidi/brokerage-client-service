@@ -46,7 +46,7 @@ The server exposes one MCP prompt, `system_instructions` (no arguments). It tell
 uv run pytest
 ```
 
-94 tests. Account, document, and prompt tests drive real MCP client sessions over the SDK's in-memory transport against the real database, with no mocks. Two smoke tests spawn the actual stdio subprocess. Expectations come from the assessment's sample answers, not from running the code.
+119 tests. Account, document, and prompt tests drive real MCP client sessions over the SDK's in-memory transport against the real database, with no mocks. Two smoke tests spawn the actual stdio subprocess. Expectations come from the assessment's sample answers, not from running the code.
 
 ## Evals
 
@@ -56,7 +56,7 @@ uv run pytest
 uv run python -m evals.run_eval --extra --models gpt-6-luna,gpt-5.4-nano --concurrency 6 --judge
 ```
 
-This runs the 15 sample questions plus the 12 extra edge-case questions in `evals/extra_questions.jsonl`, on both models, with an optional LLM-as-judge pass (`--judge`). Without flags it runs `data/sample_questions.jsonl` on `gpt-6-luna`. `--rpm` (default 60) spaces API requests per model, judge calls included, and 429/503 responses are retried with a bounded backoff that honors the server's `retry-after` hints. The report shows per-question pass/fail, latency, and tool-call counts, plus mean/median/p95 latency and per-category pass rates. Results JSON lands in `evals/results/` (gitignored). The harness is built and unit-tested; no live eval has been run yet.
+This runs the 15 sample questions plus the 12 extra edge-case questions in `evals/extra_questions.jsonl`, on both models, with an optional LLM-as-judge pass (`--judge`). Without flags it runs `data/sample_questions.jsonl` on `gpt-6-luna`. `--rpm` (default 60) spaces API requests per model, judge calls included, and 429/503 responses are retried with a bounded backoff that honors the server's `retry-after` hints. The report shows per-question pass/fail, latency, and tool-call counts, plus mean/median/p95 latency and per-category pass rates. Results JSON lands in `evals/results/` (gitignored). Measured on 2026-12-01 across all 27 questions with `--concurrency 6 --judge`: gpt-6-luna 26/27, gpt-5.4-nano 22/27. See [WRITEUP.md](WRITEUP.md) for the run progression and remaining failures.
 
 ## Repo layout
 
