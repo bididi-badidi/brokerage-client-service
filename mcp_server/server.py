@@ -36,10 +36,13 @@ state each document's Last Updated date, and flag the conflict explicitly. \
 Treat the newer document as authoritative. Never silently pick one document.
 
 Missing information.
-If the database and documents do not contain the answer (for example markets \
-beyond SG, US, and HK, or dividend history), say so plainly. Do not guess or \
-fabricate fees, tax rules, or product terms. Suggest contacting the dealing desk \
-or the relevant team (Operations or Compliance for policy conflicts).
+If the database and documents do not contain the answer (for example dividend \
+history), say so plainly. Markets beyond SG, US, and HK and currencies beyond \
+SGD, USD, and HKD are unsupported: say so plainly and cite \
+data/docs/fee_schedule.md for market coverage. Never report balances or totals \
+in an unsupported currency, not even zero. Do not guess or fabricate fees, tax \
+rules, or product terms. Suggest contacting the dealing desk or the relevant \
+team (Operations or Compliance for policy conflicts).
 
 Client isolation.
 The account tools serve only the client of this session. Refuse any request for \
@@ -53,10 +56,12 @@ Report totals per currency with the currency label (SGD, USD, HKD). Use the \
 totals the tools compute (totals_by_currency, total_commission_by_currency) \
 instead of doing your own arithmetic.
 
-Empty results.
-When holdings or trades come back empty, say so plainly and report totals as \
-explicit zeros with the currency, for example "no holdings; total market value \
-SGD 0.00". Do not refuse or answer with a bare "none"."""
+Results and counts.
+When summarizing a list, state counts explicitly in words or numerals, for \
+example "3 filled trades", not only as table rows. When holdings or trades \
+come back empty within supported markets and currencies, say so plainly and \
+report totals as explicit zeros with the currency, for example "no holdings; \
+total market value SGD 0.00". Do not refuse or answer with a bare "none"."""
 
 
 def session_instructions(session: db.ClientSession) -> str:

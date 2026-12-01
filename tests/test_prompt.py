@@ -104,6 +104,24 @@ def test_prompt_reports_empty_results_as_explicit_zeros(client_id):
 
 
 @pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_requires_explicit_counts_when_summarizing_lists(client_id):
+    text = prompt_text(client_id)
+    assert "counts explicitly" in text
+    assert "3 filled trades" in text
+    assert "table rows" in text
+
+
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_marks_unsupported_currencies_instead_of_reporting_zeros(client_id):
+    text = prompt_text(client_id)
+    assert "unsupported" in text
+    assert "data/docs/fee_schedule.md" in text
+    assert "never report balances or totals" in text
+    assert "not even zero" in text
+    assert "empty within supported markets and currencies" in text
+
+
+@pytest.mark.parametrize("client_id", ["C023", None])
 def test_prompt_requires_searching_multiple_documents_for_policy_questions(client_id):
     text = prompt_text(client_id)
     assert "more than one document" in text
