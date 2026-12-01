@@ -1,19 +1,25 @@
 from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import db
+from . import db, docs
+
+DOCS_DIR = Path(__file__).resolve().parent.parent / "data" / "docs"
 
 
 def build_server(session: db.ClientSession) -> MCPServer:
+    documents = docs.load_docs(DOCS_DIR)
     server = MCPServer(
         name="brokerage-client-service",
         instructions=(
             "Account lookups for a single brokerage client. Account tools require the "
             "server to be started with --client <client_id>; they only serve that client. "
-            "All monetary amounts are labeled with their currency (SGD, USD, HKD)."
+            "All monetary amounts are labeled with their currency (SGD, USD, HKD). "
+            "Knowledge base tools (search_docs, read_doc, list_docs) are always available "
+            "for fee, market, and policy questions; cite the document filename."
         ),
     )
 
@@ -121,5 +127,27 @@ def build_server(session: db.ClientSession) -> MCPServer:
         with closing(db.connect(session.db_path)) as conn:
             balances = db.fetch_cash_balances(conn, resolved, currency)
         return {"client_id": resolved, "balances": balances}
+
+    @server.tool()
+    def search_docs(query: str) -> list[dict[str, Any]]:
+        """Search the brokerage knowledge base (market factsheets, fee schedule, account types, FAQ, service policy) by keywords.
+
+        Returns up to 8 matching sections, best match first, each with filename, section
+        heading, content, and relevance score. Cite the filename when you use a result.
+        """
+        return docs.search_docs(documents, query)
+
+    @server.tool()
+    def read_doc(filename: str) -> dict[str, Any]:
+        """Read the full text of a knowledge base document by filename, for example fee_schedule.md.
+
+        Use list_docs to see the available filenames.
+        """
+        return docs.read_doc(documents, filename)
+
+    @server.tool()
+    def list_docs() -> list[dict[str, Any]]:
+        """List the knowledge base documents with their filenames and titles."""
+        return docs.list_docs(documents)
 
     return server

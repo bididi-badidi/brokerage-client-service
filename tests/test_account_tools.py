@@ -1,65 +1,20 @@
-import asyncio
 import json
 import os
 import sqlite3
 import subprocess
 import sys
-from pathlib import Path
 
-import anyio
-from mcp import ClientSession
-from mcp.shared.memory import create_client_server_memory_streams
-
-from mcp_server import db
-from mcp_server.server import build_server
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = REPO_ROOT / "data" / "brokerage.db"
+from helpers import DB_PATH, REPO_ROOT, call_err, call_ok, with_client_session
 
 ACCOUNT_TOOLS = {"get_client_profile", "get_holdings", "get_trades", "get_cash_balances"}
+DOC_TOOLS = {"search_docs", "read_doc", "list_docs"}
+ALL_TOOLS = ACCOUNT_TOOLS | DOC_TOOLS
 
 
-def with_client_session(client_id, body):
-    async def run():
-        server = build_server(db.ClientSession(client_id, DB_PATH))
-        lowlevel = server._lowlevel_server
-        async with create_client_server_memory_streams() as (client_streams, server_streams):
-            async with anyio.create_task_group() as tg:
-                tg.start_soon(
-                    lowlevel.run, *server_streams, lowlevel.create_initialization_options()
-                )
-                async with ClientSession(*client_streams) as client:
-                    await client.initialize()
-                    await body(client)
-                tg.cancel_scope.cancel()
-
-    asyncio.run(run())
-
-
-def call_ok(client_id, tool, arguments=None):
-    async def body(client):
-        result = await client.call_tool(tool, arguments or {})
-        assert not result.is_error, [c.text for c in result.content]
-        body.result = result.structured_content
-
-    with_client_session(client_id, body)
-    return body.result
-
-
-def call_err(client_id, tool, arguments=None):
-    async def body(client):
-        result = await client.call_tool(tool, arguments or {})
-        assert result.is_error
-        body.text = "\n".join(c.text for c in result.content)
-
-    with_client_session(client_id, body)
-    return body.text
-
-
-def test_only_the_four_account_tools_are_exposed():
+def test_the_four_account_tools_and_three_doc_tools_are_exposed():
     async def body(client):
         tools = await client.list_tools()
-        assert {t.name for t in tools.tools} == ACCOUNT_TOOLS
+        assert {t.name for t in tools.tools} == ALL_TOOLS
 
     with_client_session("C023", body)
 
@@ -255,7 +210,7 @@ def test_stdio_server_answers_initialize_and_tools_list_from_any_cwd(tmp_path):
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         listed = json.loads(proc.stdout.readline())
-        assert {t["name"] for t in listed["result"]["tools"]} == ACCOUNT_TOOLS
+        assert {t["name"] for t in listed["result"]["tools"]} == ALL_TOOLS
         proc.stdin.close()
         assert proc.wait(timeout=30) == 0
     finally:
