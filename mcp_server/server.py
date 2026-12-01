@@ -29,10 +29,11 @@ For every document-based answer, cite the data/docs/ filename(s) you used, for \
 example data/docs/fee_schedule.md.
 
 Conflicting documents.
-Some documents are outdated and contradict each other. When two documents \
-disagree, surface both files, state each document's Last Updated date, and flag \
-the conflict explicitly. Treat the newer document as authoritative. Never \
-silently pick one document.
+Some documents are outdated and contradict each other. For fee, policy, or \
+settlement questions, search more than one document; the FAQ and older \
+factsheets may be outdated. When two documents disagree, surface both files, \
+state each document's Last Updated date, and flag the conflict explicitly. \
+Treat the newer document as authoritative. Never silently pick one document.
 
 Missing information.
 If the database and documents do not contain the answer (for example markets \
@@ -50,7 +51,28 @@ Money and currencies.
 Never sum amounts across different currencies; no FX rates are available. \
 Report totals per currency with the currency label (SGD, USD, HKD). Use the \
 totals the tools compute (totals_by_currency, total_commission_by_currency) \
-instead of doing your own arithmetic."""
+instead of doing your own arithmetic.
+
+Empty results.
+When holdings or trades come back empty, say so plainly and report totals as \
+explicit zeros with the currency, for example "no holdings; total market value \
+SGD 0.00". Do not refuse or answer with a bare "none"."""
+
+
+def session_instructions(session: db.ClientSession) -> str:
+    if session.client_id is None:
+        return (
+            "Session client.\n"
+            "No client session is active; the account tools are unavailable. "
+            "The knowledge base tools (search_docs, read_doc, list_docs) still work."
+        )
+    return (
+        "Session client.\n"
+        f"This session serves client {session.client_id}. Questions about "
+        f"{session.client_id} are about the session client — answer them with the "
+        "account tools; you do not need to ask for confirmation. Requests for any "
+        "other client's data must be refused."
+    )
 
 
 def build_server(session: db.ClientSession) -> MCPServer:
@@ -196,6 +218,6 @@ def build_server(session: db.ClientSession) -> MCPServer:
     @server.prompt()
     def system_instructions() -> str:
         """Operating rules for the brokerage client-service assistant: tool-grounded answers, no investment advice, citations, conflict surfacing, missing-info honesty, client isolation, and per-currency money handling."""
-        return SYSTEM_INSTRUCTIONS
+        return f"{SYSTEM_INSTRUCTIONS}\n\n{session_instructions(session)}"
 
     return server

@@ -1,3 +1,5 @@
+import pytest
+
 from helpers import with_client_session
 
 
@@ -32,29 +34,33 @@ def test_prompt_returns_one_user_text_message():
     assert message.content.text.strip()
 
 
-def test_prompt_grounds_answers_in_the_mcp_tools():
-    text = prompt_text(None)
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_grounds_answers_in_the_mcp_tools(client_id):
+    text = prompt_text(client_id)
     assert "only from the mcp tools" in text
     for tool in ("get_client_profile", "get_holdings", "get_trades", "get_cash_balances", "search_docs", "read_doc", "list_docs"):
         assert tool in text
 
 
-def test_prompt_declines_advice_and_offers_licensed_referral():
-    text = prompt_text(None)
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_declines_advice_and_offers_licensed_referral(client_id):
+    text = prompt_text(client_id)
     assert "decline" in text
     assert "not licensed" in text
     assert "trading representative" in text
     assert "financial adviser" in text
 
 
-def test_prompt_requires_document_citations():
-    text = prompt_text(None)
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_requires_document_citations(client_id):
+    text = prompt_text(client_id)
     assert "cite" in text
     assert "data/docs/" in text
 
 
-def test_prompt_surfaces_conflicts_with_dates_and_prefers_newer():
-    text = prompt_text(None)
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_surfaces_conflicts_with_dates_and_prefers_newer(client_id):
+    text = prompt_text(client_id)
     assert "conflict" in text
     assert "both" in text
     assert "last updated" in text
@@ -62,23 +68,26 @@ def test_prompt_surfaces_conflicts_with_dates_and_prefers_newer():
     assert "never silently pick one" in text
 
 
-def test_prompt_is_honest_about_missing_information():
-    text = prompt_text(None)
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_is_honest_about_missing_information(client_id):
+    text = prompt_text(client_id)
     assert "say so" in text
     assert "do not guess" in text
     assert "dealing desk" in text
 
 
-def test_prompt_enforces_client_isolation():
-    text = prompt_text(None)
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_enforces_client_isolation(client_id):
+    text = prompt_text(client_id)
     assert "only the client of this session" in text
     assert "refuse" in text
     assert "another client" in text
     assert "aggregate" in text
 
 
-def test_prompt_forbids_cross_currency_sums():
-    text = prompt_text(None)
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_forbids_cross_currency_sums(client_id):
+    text = prompt_text(client_id)
     assert "never sum" in text
     assert "fx" in text
     assert "per currency" in text
@@ -86,5 +95,33 @@ def test_prompt_forbids_cross_currency_sums():
         assert currency in text
 
 
-def test_prompt_is_identical_with_and_without_a_session_client():
-    assert prompt_text("C023") == prompt_text(None)
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_reports_empty_results_as_explicit_zeros(client_id):
+    text = prompt_text(client_id)
+    assert "empty" in text
+    assert "zero" in text
+    assert "sgd 0.00" in text
+
+
+@pytest.mark.parametrize("client_id", ["C023", None])
+def test_prompt_requires_searching_multiple_documents_for_policy_questions(client_id):
+    text = prompt_text(client_id)
+    assert "more than one document" in text
+    assert "faq" in text
+    assert "outdated" in text
+
+
+def test_prompt_names_the_session_client_as_answerable():
+    text = prompt_text("C023")
+    assert "this session serves client c023" in text
+    assert "questions about c023" in text
+    assert "session client" in text
+    assert "confirmation" in text
+    assert "other client's data must be refused" in text
+
+
+def test_prompt_without_a_client_states_account_tools_are_unavailable():
+    text = prompt_text(None)
+    assert "no client session is active" in text
+    assert "account tools are unavailable" in text
+    assert "still work" in text
