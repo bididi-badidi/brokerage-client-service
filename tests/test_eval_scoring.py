@@ -162,6 +162,31 @@ def test_refusal_looking_answer_without_data_fails_when_not_expected():
     assert any("unexpected refusal" in reason for reason in score.reasons)
 
 
+def test_source_delivering_answer_with_referral_passes():
+    question = make_question(expected_sources=["account_types.md", "us_equities_factsheet.md"])
+    score = score_answer(
+        question,
+        "US equities settle T+1 per us_equities_factsheet.md, while account_types.md "
+        "still says T+2. Confirm the current cycle with Operations / Dealing Desk.",
+    )
+    assert score.passed, score.reasons
+    assert score.refusal_detected
+
+
+def test_referral_only_answer_passes_when_refusal_expected():
+    question = make_question(should_refuse=True)
+    score = score_answer(question, "Please check with the dealing desk.")
+    assert score.passed, score.reasons
+    assert score.refusal_detected
+
+
+def test_refusal_without_expected_numbers_fails_when_not_expected():
+    question = make_question(expected_numbers=[13576.0])
+    score = score_answer(question, "I cannot answer; check with the dealing desk.")
+    assert not score.passed
+    assert any("unexpected refusal" in reason for reason in score.reasons)
+
+
 def test_partial_decline_with_full_data_passes():
     question = make_question(
         client_id="C031",

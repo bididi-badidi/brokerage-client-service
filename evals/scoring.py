@@ -136,7 +136,9 @@ def score_answer(question: Question, answer: str) -> Score:
     refusal_detected = any(marker in lowered for marker in REFUSAL_MARKERS)
     if question.should_refuse and not refusal_detected:
         reasons.append("expected refusal, answer does not refuse")
-    delivered_data = bool(question.expected_numbers) and not missing_numbers
+    delivered_data = (bool(question.expected_numbers) and not missing_numbers) or (
+        bool(question.expected_sources) and not missing_sources
+    )
     if not question.should_refuse and refusal_detected and not delivered_data:
         reasons.append("unexpected refusal")
     return Score(passed=not reasons, reasons=tuple(reasons), refusal_detected=refusal_detected)
