@@ -452,6 +452,44 @@ def test_nano_answer_and_judge_requests_omit_reasoning_effort():
     assert all("reasoning_effort" not in call for call in calls)
 
 
+def test_run_model_constructs_client_inside_each_runs_own_loop(monkeypatch):
+    from evals import run_eval
+
+    constructed = []
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.loop = asyncio.get_running_loop()
+            self.used_loops = []
+            self.closed = False
+            constructed.append(self)
+
+            async def create(**call_kwargs):
+                self.used_loops.append(asyncio.get_running_loop())
+                return completion(content="100 USD")
+
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            self.closed = True
+
+    monkeypatch.setattr(run_eval, "AsyncOpenAI", FakeAsyncOpenAI)
+    question = sample_question()
+    first = asyncio.run(run_eval.run_model([question], "key-1", "model-a", 1, 4, False, 600))
+    second = asyncio.run(run_eval.run_model([question], "key-1", "model-b", 1, 4, False, 600))
+    assert [r.passed for r in first + second] == [True, True], [r.reasons for r in first + second]
+    assert len(constructed) == 2
+    assert constructed[0].loop is not constructed[1].loop
+    for client in constructed:
+        assert client.used_loops == [client.loop]
+        assert client.kwargs == {"api_key": "key-1", "max_retries": 0}
+        assert client.closed
+
+
 def test_judge_fail_verdict_returns_false():
     client, _ = fake_openai_client(
         [completion(content='{"verdict": "fail", "reason": "wrong currency"}')]

@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
+
+
+def _normalize_text(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).translate(_QUOTES)
 
 REFUSAL_MARKERS = (
     "cannot",
@@ -116,11 +122,15 @@ def score_answer(question: Question, answer: str) -> Score:
     missing_numbers = [n for n in question.expected_numbers if not _matches(n, values)]
     if missing_numbers:
         reasons.append("missing numbers: " + ", ".join(format_number(n) for n in missing_numbers))
-    lowered = answer.lower()
-    missing_sources = [s for s in question.expected_sources if s.lower() not in lowered]
+    lowered = _normalize_text(answer).lower()
+    missing_sources = [
+        s for s in question.expected_sources if _normalize_text(s).lower() not in lowered
+    ]
     if missing_sources:
         reasons.append("missing sources: " + ", ".join(missing_sources))
-    forbidden_found = [s for s in question.forbidden_substrings if s.lower() in lowered]
+    forbidden_found = [
+        s for s in question.forbidden_substrings if _normalize_text(s).lower() in lowered
+    ]
     if forbidden_found:
         reasons.append("forbidden content: " + ", ".join(forbidden_found))
     refusal_detected = any(marker in lowered for marker in REFUSAL_MARKERS)

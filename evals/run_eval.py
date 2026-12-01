@@ -357,7 +357,7 @@ async def run_question(
 
 async def run_model(
     questions: list[Question],
-    client: AsyncOpenAI,
+    api_key: str,
     model: str,
     concurrency: int,
     max_rounds: int,
@@ -366,14 +366,15 @@ async def run_model(
 ) -> list[QuestionResult]:
     semaphore = asyncio.Semaphore(concurrency)
     throttle = RequestThrottle(rpm)
-    return list(
-        await asyncio.gather(
-            *(
-                run_question(q, client, model, semaphore, max_rounds, judge, throttle)
-                for q in questions
+    async with AsyncOpenAI(api_key=api_key, max_retries=0) as client:
+        return list(
+            await asyncio.gather(
+                *(
+                    run_question(q, client, model, semaphore, max_rounds, judge, throttle)
+                    for q in questions
+                )
             )
         )
-    )
 
 
 def percentile(values: list[float], percent: float) -> float:
@@ -488,7 +489,6 @@ def main(argv: list[str] | None = None) -> int:
         print("no questions loaded from: " + ", ".join(str(p) for p in paths), file=sys.stderr)
         return 2
     models = [m.strip() for m in args.models.split(",")] if args.models else [args.model]
-    client = AsyncOpenAI(api_key=api_key, max_retries=0)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     exit_code = 0
@@ -496,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
         results = asyncio.run(
             run_model(
                 questions,
-                client,
+                api_key,
                 model,
                 args.concurrency,
                 args.max_rounds,
