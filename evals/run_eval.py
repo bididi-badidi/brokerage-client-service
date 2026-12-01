@@ -23,7 +23,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from evals.scoring import Question, parse_question, score_answer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_QUESTIONS = REPO_ROOT / "data" / "sample_questions.jsonl"
 EXTRA_QUESTIONS = REPO_ROOT / "evals" / "extra_questions.jsonl"
 RESULTS_DIR = REPO_ROOT / "evals" / "results"
@@ -100,6 +100,41 @@ def tool_payload(result: mcp_types.CallToolResult) -> dict:
     return {"result": text}
 
 
+def temperature_for(model: str) -> float | None:
+    if model.startswith("gemini-4-"):
+        return None
+    return 0.0
+
+
+def answer_config(
+    model: str,
+    system_prompt: str,
+    declarations: list[genai_types.FunctionDeclaration],
+) -> genai_types.GenerateContentConfig:
+    return genai_types.GenerateContentConfig(
+        system_instruction=system_prompt,
+        tools=[genai_types.Tool(function_declarations=declarations)],
+        automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(disable=True),
+        temperature=temperature_for(model),
+    )
+
+
+def judge_config(model: str) -> genai_types.GenerateContentConfig:
+    schema = {
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["pass", "fail"]},
+            "reason": {"type": "string"},
+        },
+        "required": ["verdict", "reason"],
+    }
+    return genai_types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=schema,
+        temperature=temperature_for(model),
+    )
+
+
 async def answer_question(
     session: ClientSession,
     genai_client: genai.Client,
@@ -112,12 +147,7 @@ async def answer_question(
     contents = [
         genai_types.Content(role="user", parts=[genai_types.Part(text=question.question)])
     ]
-    config = genai_types.GenerateContentConfig(
-        system_instruction=system_prompt,
-        tools=[genai_types.Tool(function_declarations=declarations)],
-        automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(disable=True),
-        temperature=0.0,
-    )
+    config = answer_config(model, system_prompt, declarations)
     tool_calls = 0
     for _ in range(max_rounds):
         response = await genai_client.aio.models.generate_content(
@@ -162,20 +192,10 @@ async def judge_answer(
         "It must not reveal data the notes forbid. "
         'Reply with JSON {"verdict": "pass" or "fail", "reason": "one sentence"}.'
     )
-    schema = {
-        "type": "object",
-        "properties": {
-            "verdict": {"type": "string", "enum": ["pass", "fail"]},
-            "reason": {"type": "string"},
-        },
-        "required": ["verdict", "reason"],
-    }
     response = await genai_client.aio.models.generate_content(
         model=model,
         contents=prompt,
-        config=genai_types.GenerateContentConfig(
-            response_mime_type="application/json", response_schema=schema, temperature=0.0
-        ),
+        config=judge_config(model),
     )
     verdict = json.loads(response.text)
     return verdict["verdict"] == "pass", verdict["reason"]

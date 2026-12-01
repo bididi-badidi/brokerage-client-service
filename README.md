@@ -46,17 +46,17 @@ The server exposes one MCP prompt, `system_instructions` (no arguments). It tell
 uv run pytest
 ```
 
-62 tests. Account, document, and prompt tests drive real MCP client sessions over the SDK's in-memory transport against the real database, with no mocks. Two smoke tests spawn the actual stdio subprocess. Expectations come from the assessment's sample answers, not from running the code.
+68 tests. Account, document, and prompt tests drive real MCP client sessions over the SDK's in-memory transport against the real database, with no mocks. Two smoke tests spawn the actual stdio subprocess. Expectations come from the assessment's sample answers, not from running the code.
 
 ## Evals
 
 `evals/run_eval.py` runs a Gemini function-calling loop against the server, using the `system_instructions` prompt and programmatic scoring. It needs `GEMINI_API_KEY` in `.env` at the repo root (gitignored) or the environment.
 
 ```sh
-uv run python -m evals.run_eval --extra --models gemini-2.5-flash,gemini-2.5-pro --concurrency 6 --judge
+uv run python -m evals.run_eval --extra --models gemini-3.5-flash-lite,gemini-3.1-flash-lite --concurrency 6 --judge
 ```
 
-This runs the 15 sample questions plus the 12 extra edge-case questions in `evals/extra_questions.jsonl`, on both models, with an optional LLM-as-judge pass (`--judge`). Without flags it runs `data/sample_questions.jsonl` on `gemini-2.5-flash`. The report shows per-question pass/fail, latency, and tool-call counts, plus mean/median/p95 latency and per-category pass rates. Results JSON lands in `evals/results/` (gitignored). The harness is built and unit-tested; no live eval has been run yet.
+This runs the 15 sample questions plus the 12 extra edge-case questions in `evals/extra_questions.jsonl`, on both models, with an optional LLM-as-judge pass (`--judge`). Without flags it runs `data/sample_questions.jsonl` on `gemini-3.5-flash-lite`. The Gemini 4 options are `gemini-4-hydrogen` (fast tier) and `gemini-4-carbon` (strongest reasoning); the harness omits `temperature` for them, since Gemini 4 removed the parameter. The report shows per-question pass/fail, latency, and tool-call counts, plus mean/median/p95 latency and per-category pass rates. Results JSON lands in `evals/results/` (gitignored). The harness is built and unit-tested; no live eval has been run yet.
 
 ## Repo layout
 
