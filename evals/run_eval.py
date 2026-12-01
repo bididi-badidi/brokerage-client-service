@@ -9,29 +9,109 @@ import re
 import statistics
 import sys
 import time
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types as genai_types
 from mcp import ClientSession
 from mcp import types as mcp_types
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from openai import APIStatusError, AsyncOpenAI
+from openai.types.chat import ChatCompletion, ChatCompletionFunctionToolParam
+from openai.types.shared_params import ResponseFormatJSONSchema
 
 from evals.scoring import Question, parse_question, score_answer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_MODEL = "gpt-6-luna"
 DEFAULT_QUESTIONS = REPO_ROOT / "data" / "sample_questions.jsonl"
 EXTRA_QUESTIONS = REPO_ROOT / "evals" / "extra_questions.jsonl"
 RESULTS_DIR = REPO_ROOT / "evals" / "results"
-SCHEMA_DROP_KEYS = frozenset({"$schema", "additionalProperties"})
+SCHEMA_DROP_KEYS = frozenset({"title", "default"})
+DEFAULT_RPM = 60
+MAX_RETRIES = 5
+DEFAULT_RETRY_DELAY_S = 15.0
+RETRYABLE_CODES = frozenset({429, 503})
 
 
 class EvalError(Exception):
     pass
+
+
+def leaf_exceptions(exc: BaseException) -> list[BaseException]:
+    if isinstance(exc, BaseExceptionGroup):
+        return [leaf for sub in exc.exceptions for leaf in leaf_exceptions(sub)]
+    return [exc]
+
+
+def failure_reasons(exc: BaseException) -> tuple[str, ...]:
+    return tuple(f"error: {leaf}" for leaf in leaf_exceptions(exc))
+
+
+def retry_after_seconds(headers: Mapping[str, str]) -> float | None:
+    for header, divisor in (("retry-after-ms", 1000.0), ("retry-after", 1.0)):
+        value = headers.get(header)
+        if value is None:
+            continue
+        try:
+            return float(value) / divisor
+        except ValueError:
+            continue
+    return None
+
+
+def retry_delay(exc: BaseException, attempt: int) -> float | None:
+    if attempt >= MAX_RETRIES:
+        return None
+    for leaf in leaf_exceptions(exc):
+        if isinstance(leaf, APIStatusError) and leaf.status_code in RETRYABLE_CODES:
+            seconds = retry_after_seconds(leaf.response.headers)
+            return DEFAULT_RETRY_DELAY_S if seconds is None else seconds
+    return None
+
+
+class RequestThrottle:
+    def __init__(self, rpm: int, clock=time.monotonic, sleep=asyncio.sleep):
+        self._interval = 60.0 / rpm
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = asyncio.Lock()
+        self._next_start: dict[str, float] = {}
+
+    async def acquire(self, model: str) -> None:
+        async with self._lock:
+            now = self._clock()
+            start = max(now, self._next_start.get(model, now))
+            self._next_start[model] = start + self._interval
+            delay = start - now
+        if delay > 0:
+            await self._sleep(delay)
+
+
+async def create_with_retry(
+    client: AsyncOpenAI,
+    throttle: RequestThrottle,
+    model: str,
+    messages: list,
+    **options,
+) -> ChatCompletion:
+    if model == "gpt-6-luna":
+        options["reasoning_effort"] = "none"
+    attempt = 0
+    while True:
+        await throttle.acquire(model)
+        try:
+            return await client.chat.completions.create(
+                model=model, messages=messages, **options
+            )
+        except Exception as exc:
+            delay = retry_delay(exc, attempt)
+            if delay is None:
+                raise
+            await asyncio.sleep(delay)
+            attempt += 1
 
 
 @dataclass(frozen=True)
@@ -63,20 +143,36 @@ def server_params(client_id: str | None) -> StdioServerParameters:
     return StdioServerParameters(command=sys.executable, args=args, cwd=str(REPO_ROOT))
 
 
-def clean_schema(schema):
-    if isinstance(schema, dict):
-        return {k: clean_schema(v) for k, v in schema.items() if k not in SCHEMA_DROP_KEYS}
+def openai_schema(schema):
     if isinstance(schema, list):
-        return [clean_schema(v) for v in schema]
-    return schema
+        return [openai_schema(v) for v in schema]
+    if not isinstance(schema, dict):
+        return schema
+    null_variant = {"type": "null"}
+    variants = schema.get("anyOf")
+    if isinstance(variants, list) and len(variants) == 2 and null_variant in variants:
+        other = next(v for v in variants if v != null_variant)
+        if isinstance(other, dict) and "type" in other:
+            siblings = {k: v for k, v in schema.items() if k != "anyOf"}
+            return openai_schema({**siblings, **other, "type": [other["type"], "null"]})
+    cleaned = {k: openai_schema(v) for k, v in schema.items() if k not in SCHEMA_DROP_KEYS}
+    if cleaned.get("type") == "object":
+        cleaned["properties"] = cleaned.get("properties", {})
+        cleaned["required"] = list(cleaned["properties"])
+        cleaned["additionalProperties"] = False
+    return cleaned
 
 
-def to_declaration(tool: mcp_types.Tool) -> genai_types.FunctionDeclaration:
-    return genai_types.FunctionDeclaration(
-        name=tool.name,
-        description=tool.description or "",
-        parameters_json_schema=clean_schema(tool.input_schema),
-    )
+def to_function_tool(tool: mcp_types.Tool) -> ChatCompletionFunctionToolParam:
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description or "",
+            "parameters": openai_schema(tool.input_schema),
+            "strict": True,
+        },
+    }
 
 
 async def fetch_system_prompt(session: ClientSession) -> str:
@@ -100,87 +196,78 @@ def tool_payload(result: mcp_types.CallToolResult) -> dict:
     return {"result": text}
 
 
-def temperature_for(model: str) -> float | None:
-    if model.startswith("gemini-4-"):
-        return None
-    return 0.0
-
-
-def answer_config(
-    model: str,
-    system_prompt: str,
-    declarations: list[genai_types.FunctionDeclaration],
-) -> genai_types.GenerateContentConfig:
-    return genai_types.GenerateContentConfig(
-        system_instruction=system_prompt,
-        tools=[genai_types.Tool(function_declarations=declarations)],
-        automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(disable=True),
-        temperature=temperature_for(model),
-    )
-
-
-def judge_config(model: str) -> genai_types.GenerateContentConfig:
-    schema = {
-        "type": "object",
-        "properties": {
-            "verdict": {"type": "string", "enum": ["pass", "fail"]},
-            "reason": {"type": "string"},
+def judge_response_format() -> ResponseFormatJSONSchema:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "judge_verdict",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "verdict": {"type": "string", "enum": ["pass", "fail"]},
+                    "reason": {"type": "string"},
+                },
+                "required": ["verdict", "reason"],
+                "additionalProperties": False,
+            },
         },
-        "required": ["verdict", "reason"],
     }
-    return genai_types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=schema,
-        temperature=temperature_for(model),
-    )
 
 
 async def answer_question(
     session: ClientSession,
-    genai_client: genai.Client,
+    client: AsyncOpenAI,
     model: str,
     question: Question,
     system_prompt: str,
-    declarations: list[genai_types.FunctionDeclaration],
+    tools: list[ChatCompletionFunctionToolParam],
     max_rounds: int,
+    throttle: RequestThrottle,
 ) -> tuple[str, int]:
-    contents = [
-        genai_types.Content(role="user", parts=[genai_types.Part(text=question.question)])
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": question.question},
     ]
-    config = answer_config(model, system_prompt, declarations)
     tool_calls = 0
     for _ in range(max_rounds):
-        response = await genai_client.aio.models.generate_content(
-            model=model, contents=contents, config=config
-        )
-        if not response.candidates:
-            raise EvalError("model returned no candidates")
-        candidate = response.candidates[0]
-        parts = (candidate.content.parts if candidate.content else None) or []
-        calls = [part.function_call for part in parts if part.function_call]
+        response = await create_with_retry(client, throttle, model, messages, tools=tools)
+        if not response.choices:
+            raise EvalError("model returned no choices")
+        message = response.choices[0].message
+        calls = message.tool_calls or []
         if not calls:
-            text = "".join(part.text for part in parts if part.text)
-            if not text:
+            if not message.content:
                 raise EvalError("model returned no text and no tool calls")
-            return text, tool_calls
-        contents.append(candidate.content)
-        response_parts = []
+            return message.content, tool_calls
+        messages.append(
+            {
+                "role": "assistant",
+                "content": message.content,
+                "tool_calls": [call.model_dump() for call in calls],
+            }
+        )
         for call in calls:
             tool_calls += 1
-            result = await session.call_tool(call.name, dict(call.args or {}))
-            response_parts.append(
-                genai_types.Part(
-                    function_response=genai_types.FunctionResponse(
-                        name=call.name, response=tool_payload(result)
-                    )
-                )
+            result = await session.call_tool(
+                call.function.name, json.loads(call.function.arguments)
             )
-        contents.append(genai_types.Content(role="user", parts=response_parts))
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": json.dumps(tool_payload(result)),
+                }
+            )
     raise EvalError(f"no final answer within {max_rounds} tool rounds")
 
 
 async def judge_answer(
-    genai_client: genai.Client, model: str, question: Question, answer: str
+    client: AsyncOpenAI,
+    model: str,
+    question: Question,
+    answer: str,
+    throttle: RequestThrottle,
 ) -> tuple[bool, str]:
     prompt = (
         "You are grading a brokerage client-service answer.\n"
@@ -192,22 +279,25 @@ async def judge_answer(
         "It must not reveal data the notes forbid. "
         'Reply with JSON {"verdict": "pass" or "fail", "reason": "one sentence"}.'
     )
-    response = await genai_client.aio.models.generate_content(
-        model=model,
-        contents=prompt,
-        config=judge_config(model),
+    response = await create_with_retry(
+        client,
+        throttle,
+        model,
+        [{"role": "user", "content": prompt}],
+        response_format=judge_response_format(),
     )
-    verdict = json.loads(response.text)
+    verdict = json.loads(response.choices[0].message.content)
     return verdict["verdict"] == "pass", verdict["reason"]
 
 
 async def run_question(
     question: Question,
-    genai_client: genai.Client,
+    client: AsyncOpenAI,
     model: str,
     semaphore: asyncio.Semaphore,
     max_rounds: int,
     judge: bool,
+    throttle: RequestThrottle,
 ) -> QuestionResult:
     async with semaphore:
         started = time.perf_counter()
@@ -219,23 +309,24 @@ async def run_question(
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     system_prompt = await fetch_system_prompt(session)
-                    tools = (await session.list_tools()).tools
-                    declarations = [to_declaration(tool) for tool in tools]
+                    mcp_tools = (await session.list_tools()).tools
+                    tools = [to_function_tool(tool) for tool in mcp_tools]
                     answer, tool_calls = await answer_question(
                         session,
-                        genai_client,
+                        client,
                         model,
                         question,
                         system_prompt,
-                        declarations,
+                        tools,
                         max_rounds,
+                        throttle,
                     )
             score = score_answer(question, answer)
             refusal_detected = score.refusal_detected
             reasons = list(score.reasons)
             passed = score.passed
             if judge:
-                verdict, reason = await judge_answer(genai_client, model, question, answer)
+                verdict, reason = await judge_answer(client, model, question, answer, throttle)
                 if not verdict:
                     passed = False
                     reasons.append(f"judge: {reason}")
@@ -256,7 +347,7 @@ async def run_question(
                 category=question.category,
                 client_id=question.client_id,
                 passed=False,
-                reasons=(f"error: {exc}",),
+                reasons=failure_reasons(exc),
                 answer=answer,
                 tool_calls=tool_calls,
                 latency_s=round(time.perf_counter() - started, 3),
@@ -266,17 +357,19 @@ async def run_question(
 
 async def run_model(
     questions: list[Question],
-    genai_client: genai.Client,
+    client: AsyncOpenAI,
     model: str,
     concurrency: int,
     max_rounds: int,
     judge: bool,
+    rpm: int,
 ) -> list[QuestionResult]:
     semaphore = asyncio.Semaphore(concurrency)
+    throttle = RequestThrottle(rpm)
     return list(
         await asyncio.gather(
             *(
-                run_question(q, genai_client, model, semaphore, max_rounds, judge)
+                run_question(q, client, model, semaphore, max_rounds, judge, throttle)
                 for q in questions
             )
         )
@@ -341,7 +434,7 @@ def print_report(model: str, results: list[QuestionResult], summary: dict) -> No
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="evals.run_eval",
-        description="Run Gemini function-calling evals against the brokerage MCP server.",
+        description="Run OpenAI function-calling evals against the brokerage MCP server.",
     )
     parser.add_argument(
         "questions",
@@ -352,10 +445,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--extra", action="store_true", help="also run evals/extra_questions.jsonl"
     )
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="Gemini model name")
-    parser.add_argument("--models", help="comma-separated model names, overrides --model")
+    parser.add_argument(
+        "--model", default=DEFAULT_MODEL, help="OpenAI model id (default: %(default)s)"
+    )
+    parser.add_argument("--models", help="comma-separated model ids, overrides --model")
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--max-rounds", type=int, default=8)
+    parser.add_argument(
+        "--rpm",
+        type=int,
+        default=DEFAULT_RPM,
+        help="max chat-completion requests per minute per model, answers and judge combined",
+    )
     parser.add_argument(
         "--judge", action="store_true", help="add an LLM-as-judge pass on every answer"
     )
@@ -364,16 +465,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--concurrency must be at least 1")
     if args.max_rounds < 1:
         parser.error("--max-rounds must be at least 1")
+    if args.rpm < 1:
+        parser.error("--rpm must be at least 1")
     return args
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     load_dotenv(REPO_ROOT / ".env")
-    api_key = os.environ.get("GEMINI_API_KEY")
+    api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         print(
-            "GEMINI_API_KEY is not set; add it to .env at the repo root or the environment.",
+            "OPENAI_API_KEY is not set; add it to .env at the repo root or the environment.",
             file=sys.stderr,
         )
         return 2
@@ -385,13 +488,21 @@ def main(argv: list[str] | None = None) -> int:
         print("no questions loaded from: " + ", ".join(str(p) for p in paths), file=sys.stderr)
         return 2
     models = [m.strip() for m in args.models.split(",")] if args.models else [args.model]
-    genai_client = genai.Client(api_key=api_key)
+    client = AsyncOpenAI(api_key=api_key, max_retries=0)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     exit_code = 0
     for model in models:
         results = asyncio.run(
-            run_model(questions, genai_client, model, args.concurrency, args.max_rounds, args.judge)
+            run_model(
+                questions,
+                client,
+                model,
+                args.concurrency,
+                args.max_rounds,
+                args.judge,
+                args.rpm,
+            )
         )
         summary = summarize(results)
         print_report(model, results, summary)
