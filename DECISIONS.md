@@ -23,6 +23,16 @@ Operator = the human owner; build = decisions taken during implementation and ve
 - **Extra questions live in `evals/`**, not `data/`, because the briefing mandates `data/` stay read-only.
 - **Behavior tests against the real DB** through real MCP client sessions (in-memory transport + stdio subprocess smokes); expectations derived from the briefing's sample answers, never from running the implementation.
 
+## Client identity / auth
+
+- `client_id` is treated as an auth token for the current implementation. An explicitly blank or whitespace-only `client_id` on any account tool returns a clear "Unauthorized" error; omitted/null `client_id` still defaults to the session client (`--client`), preserving briefing compatibility where the grading agent may call tools without an explicit id. Implemented in `db.resolve_client`. Rationale: reject forged blank credentials without breaking grader calls that omit the id.
+- Isolation stays enforced in code at a single choke point (`resolve_client`). No tool lists clients or aggregates across clients. Rationale: one enforcement point keeps isolation auditable.
+
+## Licensing / submission
+
+- Proprietary all-rights-reserved LICENSE: view-only for job-application evaluation; `data/` excluded as Phillip Capital property. Rationale: the repo is public but the work and data are not open-source.
+- Public GitHub repo for grading: github.com/bididi-badidi/brokerage-client-service. Submission by email to AI@phillip.com.sg (operator action).
+
 ## Evaluation decisions
 
 ### How a question is evaluated
