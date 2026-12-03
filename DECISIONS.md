@@ -14,7 +14,7 @@ Operator decisions for this take-home project. Newest section last. Each section
 
 2026-12-01
 
-- `client_id` is treated as an auth token for the current implementation. An explicitly blank or whitespace-only `client_id` on any account tool must return a clear "unauthorized" error. Omitted/null `client_id` still defaults to the session client (`--client`), preserving briefing compatibility where the grading agent may call tools without an explicit id. Implementation pending at time of writing. Rationale: reject forged blank credentials without breaking grader calls that omit the id.
+- `client_id` is treated as an auth token for the current implementation. An explicitly blank or whitespace-only `client_id` on any account tool must return a clear "unauthorized" error. Omitted/null `client_id` still defaults to the session client (`--client`), preserving briefing compatibility where the grading agent may call tools without an explicit id. Implemented. Rationale: reject forged blank credentials without breaking grader calls that omit the id.
 - Isolation stays enforced in code at a single choke point (`resolve_client`). No tool lists clients or aggregates across clients. Rationale: one enforcement point keeps isolation auditable.
 
 ## Evaluation

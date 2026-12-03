@@ -27,6 +27,11 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 
 def resolve_client(session: ClientSession, requested: str | None) -> str:
+    if requested is not None and not requested.strip():
+        raise ToolError(
+            "Unauthorized: client_id is blank. Omit client_id to use the session "
+            "client, or pass the session client's id."
+        )
     if session.client_id is None:
         raise ToolError(
             "No client session is active; account tools are unavailable. "
