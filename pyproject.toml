@@ -2,6 +2,7 @@
 name = "brokerage-mcp-server"
 version = "0.1.0"
 description = "MCP server for brokerage client service: account lookups, document search, client isolation"
+license = "LicenseRef-Proprietary"
 requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.9",

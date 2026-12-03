@@ -66,3 +66,7 @@ data/          assessment data, unmodified: brokerage.db, docs/*.md, sample_ques
 evals/         run_eval.py, scoring.py, extra_questions.jsonl
 tests/         MCP-session behavior tests, stdio smoke tests, scoring unit tests
 ```
+
+## License
+
+Proprietary, all rights reserved, viewable only for evaluation of the author's job application; see [LICENSE](LICENSE). The `data/` directory belongs to Phillip Capital.
