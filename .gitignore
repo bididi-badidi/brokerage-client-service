@@ -5,3 +5,4 @@ __pycache__/
 .env
 Take Home Assessment Briefing.docx
 evals/results/
+.DS_Store
