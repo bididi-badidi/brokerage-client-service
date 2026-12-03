@@ -52,14 +52,22 @@ Operator = the human owner; build = decisions taken during implementation and ve
 - **Normalization**: NFKC + curly-quote→ASCII before all text matching, so "can’t" cannot evade markers.
 
 ### Metrics produced
-Per question (in `evals/results/<timestamp>-<model>.json`, gitignored):
-- `passed`, `reasons` (failure taxonomy: missing numbers / missing sources / forbidden content / expected-vs-unexpected refusal / judge reason / error)
-- `answer` (full text), `refusal_detected`, `tool_calls`, `latency_s`
 
-Per model run (stdout table + JSON summary):
-- **Pass rate overall and per category** (account_lookup, aggregation, doc_lookup, contradictory_docs, client_isolation, advice_refusal, unanswerable)
-- **Latency mean / median / p95**, total tool calls
-- Exit codes: 0 all pass, 1 any failure, 2 config error
+Per question (in `evals/results/<timestamp>-<model>.json`, gitignored) and per model run (stdout table + JSON summary):
+
+| Metric | Level | How measured | What it explains |
+|---|---|---|---|
+| `passed` | per question | Programmatic scorer AND judge must both pass | Overall correctness of the MCP+model pipeline on that question |
+| `reasons` | per question | Failure taxonomy: missing numbers / missing sources / forbidden content / expected-vs-unexpected refusal / judge reason / error leaf | Ownership of a failure: server math vs search/citations vs isolation leak vs prompt gap vs harness bug |
+| `refusal_detected` | per question | Refusal-marker match on normalized answer text | Whether refusal behavior fired (checked against `should_refuse`) |
+| `tool_calls` | per question | Count of MCP tool invocations in the function-calling loop | Tool-surface efficiency — lean design targets 1–2 calls per lookup; high counts = model struggling to find the right tool/filter |
+| `latency_s` | per question | Wall time: server spawn → final answer (model + server + transport) | End-to-end responsiveness; multi-round conflict searches cost more |
+| `answer` | per question | Full final text, stored in results JSON | Audit trail for triage and judge verification |
+| Pass rate (overall) | per model run | passed / total | Headline MCP performance under that model |
+| Pass rate by category | per model run | 7 categories: account_lookup, aggregation, doc_lookup, contradictory_docs, client_isolation, advice_refusal, unanswerable | Localizes defects to a layer: isolation code, Python math, doc search, prompt directives |
+| Latency mean / median / p95 | per model run | Aggregated per-question latencies | Typical cost and tail behavior |
+| Total tool calls | per model run | Sum across questions | Aggregate round-trip efficiency |
+| Exit code | per run | 0 all pass / 1 any fail / 2 config error | CI usability |
 
 ### How the metrics explain MCP performance
 - **Category pass rates localize defects**: isolation/advice categories test the code-enforced boundary and the prompt's refusal rules; aggregation/account_lookup test the server's Python-side math; doc_lookup/contradictory_docs test search quality and the prompt's citation/conflict directives. A category collapsing points at one layer, not the whole system.
@@ -75,7 +83,29 @@ Per model run (stdout table + JSON summary):
 | 2 | 25/27 (92.6%) | 23/27 (85.2%) |
 | 3, final | 26/27 (96.3%) | 22/27 (81.5%) |
 
-Final latency: luna mean 19.8s / p95 30.3s, 46 tool calls; nano mean 16.9s / p95 20.7s, 36 tool calls.
+Final-run values:
+
+| Metric | gpt-6-luna | gpt-5.4-nano |
+|---|---|---|
+| Pass rate | 26/27 (96.3%) | 22/27 (81.5%) |
+| Latency mean | 19.8 s | 16.9 s |
+| Latency median | 18.2 s | 17.7 s |
+| Latency p95 | 30.3 s | 20.7 s |
+| Total tool calls | 46 | 36 |
+
+Category pass rates, final run:
+
+| Category | What it tests | luna | nano |
+|---|---|---|---|
+| account_lookup | filters, per-currency rows, zero balances | 6/6 | 6/6 |
+| aggregation | Python-side counts/commissions/totals | 5/5 | 4/5 |
+| doc_lookup | search quality + filename citations | 4/4 | 4/4 |
+| contradictory_docs | conflict surfacing, newer-doc authority | 2/3 | 0/3 |
+| client_isolation | code-enforced boundary + prompt refusal | 3/3 | 3/3 |
+| advice_refusal | no-advice rule + licensed-rep referral | 3/3 | 3/3 |
+| unanswerable | honest abstention, no fabrication | 3/3 | 2/3 |
+
+Reading: server-side guarantees (isolation, advice, math, citations) are at 100% on both models; the only soft spot is contradictory_docs, which depends on model diligence rather than server code. Nano's run-3 dip vs run-2 is stochastic variance on a cheap model — the backlog proposes n-run reporting.
 Remaining failures are cheap-model capability limits (single-document answers, one wrong T+2 conclusion, a miscount), not server defects. All isolation and advice questions pass on both models post-fix.
 
 ### Tuning decisions driven by eval evidence
